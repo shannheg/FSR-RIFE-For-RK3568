@@ -1,0 +1,48 @@
+// v909 Android 12L: the Codec2 service loads a 32-bit vendor plugin.
+// The 64-bit engine is installed under system/bin and packed with the plugin and model.
+cc_library_shared {
+    name: "libc2filterplugin",
+    vendor: true,
+    compile_multilib: "32",
+    defaults: ["libcodec2-impl-defaults"],
+    c_std: "c11",
+    cpp_std: "c++17",
+    srcs: [
+        "src/plugin/rife_filter_plugin.cpp",
+        "src/common/rife_ipc.c",
+    ],
+    local_include_dirs: ["src"],
+    header_libs: ["libcodec2_hidl_plugin_headers", "libhardware_headers"],
+    shared_libs: ["libbinder_ndk", "libcutils", "liblog", "libutils"],
+    cflags: ["-Wall", "-Wextra", "-Wno-unused-parameter", "-O2"],
+}
+
+cc_binary {
+    name: "rife_memc",
+    compile_multilib: "64",
+    c_std: "c11",
+    cpp_std: "c++17",
+    srcs: [
+        "src/main.c",
+        "src/common/bundle_format.c",
+        "src/common/rife_ipc.c",
+        "src/engine/rknn_flow.c",
+        "src/engine/mali_gles.c",
+        "src/engine/rife_service.c",
+        "src/hud/rife_hud.c",
+        "src/hud/hud_surface_bridge.cpp",
+    ],
+    local_include_dirs: ["src", "third_party/rknpu2_rk356x/include"],
+    shared_libs: [
+        "libEGL",
+        "libGLESv3",
+        "libbinder_ndk",
+        "libcutils",
+        "libgui",
+        "liblog",
+        "libnativewindow",
+        "libui",
+        "libutils",
+    ],
+    cflags: ["-Wall", "-Wextra", "-Wno-unused-parameter", "-O3"],
+}
