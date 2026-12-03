@@ -42,10 +42,10 @@ struct RknnFlowEstimator {
     uint32_t input_bytes;//单帧RGB888输入的字节数
     uint32_t output_bytes;//一次推理输出的字节数，包含光流和mask
     bool out_is_nhwc;//true 对应NHWC输出格式，false对应NCHW输出格式
-    bool has_prev;
-    unsigned int curr_slot;
-    uint8_t* rgb_slots[2];
-    float* raw_out_float;
+    bool has_prev;//是否已有可用于推理的上一帧
+    unsigned int curr_slot;//当前帧的写入槽位，提交后在 0 和 1 之间切换
+    uint8_t* rgb_slots[2];//交替保存当前帧和上一帧的 RGB888 输入
+    float* raw_out_float;//预分配的原始输出缓冲区，保存拆分前的双向光流和掩码
 };
 
 /* 记录 RKNN 模块错误信息：写入调用方错误缓冲区并输出到 Android logcat。 */
@@ -58,7 +58,7 @@ static void report_error(char* buf, size_t cap, const char* operation, const cha
 }
 
 /* 动态加载 librknnrt.so 运行时库，并解析推理所需的全部 RKNN C API 函数指针。 */
-static bool load_runtime(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
+static bool load_libbrknnrt(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
 {
     est->lib = dlopen("/vendor/lib64/librknnrt.so", RTLD_NOW | RTLD_LOCAL);
     if (est->lib == NULL) {
@@ -69,7 +69,7 @@ static bool load_runtime(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
         return false;
     }
 
-    /* POSIX dlsym returns a function address for function symbols. */
+    //定义LOAD宏，方便将
 #define LOAD(symbol, type) \
     do { \
         est->fn_##symbol = (type)dlsym(est->lib, #symbol); \
@@ -137,7 +137,7 @@ static bool tensor_shape(const rknn_tensor_attr* attr, bool nhwc, uint32_t chann
 }
 
 /* 查询模型 SDK/驱动版本及输入输出张量属性，校验双路 RGB 输入与 5 通道光流+掩码输出格式。 */
-static bool query_model(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
+static bool sreach_sdk_for_rnkk_property(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
 {
     rknn_sdk_version version = {0};
     if (est->fn_rknn_query(est->ctx, RKNN_QUERY_SDK_VERSION, &version, sizeof(version)) ==
@@ -151,7 +151,7 @@ static bool query_model(RknnFlowEstimator* est, char* err_buf, size_t err_cap)
 
     rknn_input_output_num count = {0};
     if (est->fn_rknn_query(est->ctx, RKNN_QUERY_IN_OUT_NUM, &count, sizeof(count)) != RKNN_SUCC ||
-        count.n_input != 2 || count.n_output < 1) {
+        count.n_input != 2 || count.n_output < 1) {//RKNN模型必须有两个输入和至少一个输出
         report_error(err_buf, err_cap, "RKNN_QUERY_IN_OUT_NUM", "expected two inputs and an output");
         return false;
     }
@@ -193,16 +193,12 @@ RknnFlowEstimator* rknn_flow_create(const char* model_path, char* err_buf, size_
     if (err_buf != NULL && err_cap != 0) {
         err_buf[0] = '\0';
     }
-    if (model_path == NULL || model_path[0] == '\0') {
-        report_error(err_buf, err_cap, "RKNN init", "missing model path");
-        return NULL;
-    }
     RknnFlowEstimator* est = calloc(1, sizeof(*est));
     if (est == NULL) {
         report_error(err_buf, err_cap, "RKNN init", "out of memory");
         return NULL;
     }
-    if (!load_runtime(est, err_buf, err_cap)) {
+    if (!load_libbrknnrt(est, err_buf, err_cap)) {//加载librknnrt.so并解析进结构体，方便调用
         goto fail;
     }
     uint32_t model_size = 0;
@@ -220,7 +216,7 @@ RknnFlowEstimator* rknn_flow_create(const char* model_path, char* err_buf, size_
         goto fail;
     }
     est->initialized = true;
-    if (!query_model(est, err_buf, err_cap)) {
+    if (!sreach_sdk_for_rnkk_property(est, err_buf, err_cap)) {//查询属性，固定为输入两张图片，输出一张图片
         goto fail;
     }
 
@@ -231,7 +227,7 @@ RknnFlowEstimator* rknn_flow_create(const char* model_path, char* err_buf, size_
         report_error(err_buf, err_cap, "RKNN buffers", "out of memory");
         goto fail;
     }
-    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "SDK %s, driver %s, RGB %dx%d, flow %dx%d",
+    __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "SDK %s, driver %s, RGB %dx%d, flow %dx%d",
                         est->version.api_version, est->version.drv_version,
                         est->in_w, est->in_h, est->out_w, est->out_h);
     return est;

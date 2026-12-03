@@ -23,30 +23,30 @@
 
 /* The Binder object owns this state and may outlive the service. */
 typedef struct BinderBinding {
-    pthread_mutex_t mutex;
-    pthread_cond_t idle;
-    RifeEngineService* svc;
-    size_t in_flight;
+    pthread_mutex_t mutex; // 保护服务指针和在途 Binder 调用计数
+    pthread_cond_t idle; // 在途调用数降为 0 时，唤醒等待销毁服务的线程
+    RifeEngineService* svc; // Binder 调用访问的服务实例，开始销毁服务时置空
+    size_t in_flight; // 已进入服务且尚未完成处理的 Binder 调用数
 } BinderBinding;
 
 struct RifeEngineService {
-    pthread_mutex_t process_mutex;
-    RknnFlowEstimator* npu;
-    MaliGlesProcessor* gles;
-    RifeEngineConfig config;
-    RifeEngineTelemetry telemetry;
-    uint64_t last_frame_mono_ms;
-    float* flow;
-    float* mask;
-    int flow_w;
-    int flow_h;
-    AIBinder* binder;
-    BinderBinding* binding;
+    pthread_mutex_t process_mutex; // 串行处理帧请求并保护服务配置和运行状态
+    RknnFlowEstimator* npu; // 由主程序管理，用于估计两帧之间的光流和掩码
+    MaliGlesProcessor* gles; // 由主程序管理，用于缩放输入帧和执行 GPU 渲染
+    RifeEngineConfig config; // 服务当前使用的 RIFE、FSR 等配置
+    RifeEngineTelemetry telemetry; // 活跃流标识、帧处理统计和耗时等运行数据
+    uint64_t last_frame_mono_ms; // 活跃流上次处理帧后的单调时钟毫秒值，用于判断空闲超时
+    float* flow; // 模型输出的双向光流，每个像素有四个浮点分量
+    float* mask; // 模型输出的融合掩码，每个光流像素对应一个浮点值
+    int flow_w; // 光流和掩码的输出宽度
+    int flow_h; // 光流和掩码的输出高度
+    AIBinder* binder; // 注册到 ServiceManager 的 Binder 对象，由服务持有强引用
+    BinderBinding* binding; // Binder 对象持有的绑定状态，用于销毁时等待在途调用结束
 };
 
 typedef struct BufferSlot {
-    RifeBufferMeta meta;
-    AHardwareBuffer* ahb;
+    RifeBufferMeta meta; // 从 Parcel 读取的帧缓冲元数据，包含宽高、步幅和格式
+    AHardwareBuffer* ahb; // 由跨进程句柄导入的硬件缓冲区，处理结束后释放引用
 } BufferSlot;
 
 enum FrameSlot {

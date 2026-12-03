@@ -462,7 +462,7 @@ int main(int argc, char** argv)
 
     struct stat extract_info;
     const bool extract_dir_missing = lstat(EXTRACT_DIR, &extract_info) != 0 && errno == ENOENT;
-    const int extracted = rife_extract_self_bundle(EXTRACT_DIR, &bundle, err, sizeof(err));
+    const int extracted = rife_extract_self_bundle(EXTRACT_DIR, &bundle, err, sizeof(err));//校验，解压与替换
     if (extracted < 0) {
         fprintf(stderr, "[ERR] Extract bundle: %s\n", err);
         if (extract_dir_missing) {
@@ -470,24 +470,15 @@ int main(int argc, char** argv)
         }
         goto done;
     }
-    if (extracted == 1) {
-        if (opt.plugin_path[0] == '\0') {
+    if (extracted == 1) {//替换画面用的模型路径
             opt.plugin_path = bundle.plugin_path;
-        }
-        if (opt.model_path[0] == '\0' && bundle.model_size != 0) {
             opt.model_path = bundle.model_path;
-        }
     }
-    if (opt.cfg.rife_enabled) {
-        if (opt.model_path[0] == '\0') {
-            fprintf(stderr, "[WARN] No RKNN model; RIFE inference disabled\n");
-            opt.cfg.rife_enabled = 0;
-        } else {
-            npu = rknn_flow_create(opt.model_path, err, sizeof(err));
-            if (npu == NULL) {
-                fprintf(stderr, "[ERR] Initialize RKNPU2: %s\n", err);
-                goto done;
-            }
+    if (opt.cfg.rife_enabled) {//参数中RIFE被启用
+        npu = rknn_flow_create(opt.model_path, err, sizeof(err));//创建一个RKNN光流估计器
+        if (npu == NULL) {
+            fprintf(stderr, "[ERR] Initialize RKNPU2: %s\n", err);
+            goto done;
         }
     }
     const int flow_w = npu ? rknn_flow_input_width(npu) : 256;
@@ -510,12 +501,12 @@ int main(int argc, char** argv)
         goto done;
     }
 
-    svc = rife_service_create(npu, gles, &opt.cfg);
+    svc = rife_service_create(npu, gles, &opt.cfg);//创建RIFE引擎实例
     if (svc == NULL) {
         fprintf(stderr, "[ERR] Create RIFE engine service\n");
         goto done;
     }
-    if (!rife_service_register(svc, err, sizeof(err))) {
+    if (!rife_service_register(svc, err, sizeof(err))) {//注册RIFE引擎服务
         fprintf(stderr, "[ERR] Register RIFE engine service: %s\n", err);
         goto done;
     }

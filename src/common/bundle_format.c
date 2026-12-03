@@ -4,12 +4,10 @@
 #include "bundle_format.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -77,23 +75,10 @@ static bool stage_payload(char* temp_path, const uint8_t* data, size_t size, mod
     return true;
 }
 
-/* 持目录排他锁原子替换模型与插件文件；若插件替换失败则自动回滚旧模型。 */
-static const char* install_payloads(const char* runtime_dir, const RifeExtractedBundle* bundle,
+/* 分别原子替换模型和插件，插件替换失败时尝试回滚模型。 */
+static const char* install_payloads(const RifeExtractedBundle* bundle,
                                     const char* plugin_temp, const char* model_temp)
 {
-    int dir_fd = open(runtime_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (dir_fd < 0) {
-        return "Could not open the bundle runtime directory";
-    }
-    int lock_result;
-    do {
-        lock_result = flock(dir_fd, LOCK_EX);
-    } while (lock_result != 0 && errno == EINTR);
-    if (lock_result != 0) {
-        close(dir_fd);
-        return "Could not lock the bundle runtime directory";
-    }
-
     char backup[sizeof(bundle->model_path) + sizeof(".XXXXXX.previous")];
     snprintf(backup, sizeof(backup), "%s.previous", model_temp);
     const bool saved = link(bundle->model_path, backup) == 0;
@@ -115,7 +100,6 @@ static const char* install_payloads(const char* runtime_dir, const RifeExtracted
     if (saved && !keep_backup) {
         unlink(backup);
     }
-    close(dir_fd);
     return error;
 }
 
@@ -161,7 +145,7 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
         result = 0;
         goto done;
     }
-    const off_t footer_offset = total_size - (off_t)sizeof(footer);
+    const off_t footer_offset = total_size - (off_t)sizeof(footer);//包尾的RIFEBND校验文件偏移
     /* Both Android targets use the same little-endian layout as the packer. */
     if (fseeko(exe, footer_offset, SEEK_SET) != 0 ||
         fread(&footer, sizeof(footer), 1, exe) != 1) {
@@ -172,7 +156,7 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
         result = 0;
         goto done;
     }
-    if (footer.version != RIFE_BUNDLE_VERSION) {
+    if (footer.version != RIFE_BUNDLE_VERSION) {//版本校验
         error = "Unsupported bundle version";
         goto done;
     }
@@ -181,7 +165,7 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
         error = "Bundle payload is out of bounds";
         goto done;
     }
-    if (out == NULL || runtime_dir == NULL || runtime_dir[0] == '\0') {
+    if (out == NULL || runtime_dir == NULL || runtime_dir[0] == '\0') {//校验解压路径参数
         error = "A runtime directory and bundle output are required";
         goto done;
     }
@@ -191,7 +175,7 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
     const int model_len = snprintf(bundle.model_path, sizeof(bundle.model_path),
                                    "%s/rife_flow.rknn", runtime_dir);
     if (plugin_len < 0 || (size_t)plugin_len >= sizeof(bundle.plugin_path) ||
-        model_len < 0 || (size_t)model_len >= sizeof(bundle.model_path)) {
+        model_len < 0 || (size_t)model_len >= sizeof(bundle.model_path)) {//判断解压路径是否过长
         error = "Bundle output path is too long";
         goto done;
     }
@@ -206,14 +190,14 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
     }
     uint32_t crc = rife_crc32_update(0, plugin, (size_t)footer.plugin_size);
     crc = rife_crc32_update(crc, model, (size_t)footer.model_size);
-    if (crc != footer.payload_crc32) {
+    if (crc != footer.payload_crc32) {//文件数据crc校验
         error = "Bundle payload CRC32 mismatch";
         goto done;
     }
 
     if (mkdir(runtime_dir, 0755) != 0) {
         struct stat info;
-        if (errno != EEXIST || stat(runtime_dir, &info) != 0 || !S_ISDIR(info.st_mode)) {
+        if (errno != EEXIST || stat(runtime_dir, &info) != 0 || !S_ISDIR(info.st_mode)) {//如果创建目录失败，进行检查，只有确定为目录才能继续
             error = "Could not create the bundle runtime directory";
             goto done;
         }
@@ -232,7 +216,7 @@ int rife_extract_self_bundle(const char* runtime_dir, RifeExtractedBundle* out,
         error = "Could not write the bundled model";
         goto done;
     }
-    error = install_payloads(runtime_dir, &bundle, plugin_temp, model_temp);
+    error = install_payloads(&bundle, plugin_temp, model_temp);
     if (error != NULL) {
         goto done;
     }
